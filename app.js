@@ -32,7 +32,7 @@ const ORB = { fill: 0, target: 0, pulse: 0 };
 let orbLast = null;
 function weekPages() { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); const a = iso(d); return Object.values(IDX.edits).filter(x => x >= a).length; }
 function orbSync() { const n = weekPages(); ORB.target = Math.min(1, n / (IDX.goal || 20)); if (orbLast != null && n > orbLast) ORB.pulse = 1; orbLast = n; }
-import('./orb-gl.js?v=13').then(m => m.initOrbGL($('#orbCv'), ORB, () => document.documentElement.classList.contains('night'))).catch(() => {});
+import('./orb-gl.js?v=14').then(m => m.initOrbGL($('#orbCv'), ORB, () => document.documentElement.classList.contains('night'))).catch(() => {});
 
 /* ── тема: как в планере — вечером (18:00–6:00) тёмная, можно закрепить вручную ── */
 const autoNight = () => { const h = new Date().getHours(); return h >= 18 || h < 6; };
@@ -178,14 +178,19 @@ function layout() {
   const st = $('#stage').getBoundingClientRect(); const avH = st.height - 128, avW = st.width - 40;
   let h = Math.min(avH, avW * PH / PW); const w = h * PW / PH; scale = w / PW;
   const pp = $('#paper'); pp.style.width = w + 'px'; pp.style.height = h + 'px'; pp.style.setProperty('--g', (40 * scale) + 'px');
-  const dpr = Math.min(2, devicePixelRatio || 1);
-  ['cvMain', 'cvLive', 'cvFx'].forEach(id => { const c = $('#' + id); c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.getContext('2d').setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0); });
+  sizeCanvases(); clampView(); applyView();
   if (NB) { redraw(); renderTexts(); renderItems(); }
+}
+// холсты рисуем с запасом под приближение, чтобы линии оставались чёткими
+function sizeCanvases() {
+  const pp = $('#paper'), w = parseFloat(pp.style.width) || 1, h = parseFloat(pp.style.height) || 1;
+  const k = Math.min(Math.min(2, devicePixelRatio || 1) * VIEW.z, Math.sqrt(9e6 / (w * h)));
+  ['cvMain', 'cvLive', 'cvFx'].forEach(id => { const c = $('#' + id); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').setTransform(k * scale, 0, 0, k * scale, 0, 0); });
 }
 addEventListener('resize', () => { if (NB) layout(); });
 
 function showPage(dir) {
-  const p = P(); const pp = $('#paper');
+  const p = P(); const pp = $('#paper'); resetView(true);
   pp.className = 'paper t-' + (p.tpl || 'dots'); if (dir) { void pp.offsetWidth; pp.classList.add(dir > 0 ? 'turn-next' : 'turn-prev'); }
   $('#pgTitle').textContent = p.title || ''; $('#pgSub').textContent = `${NB.title} · страница ${PI + 1} из ${PAGES.length}`; $('#pgNum').textContent = PI + 1;
   $$('.th').forEach((t, i) => t.classList.toggle('on', i === PI)); const on = $$('.th')[PI]; on && on.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -228,6 +233,7 @@ const TOOL_ART = {
 const INKS = ['#1A1716', '#3B231B', '#4A2233', '#6B1E2A', '#1F2A44', '#3E5C76', '#2E4A3A', '#B98D67'];
 const HILITES = ['#E8C77A', '#D9B48F', '#C99A97', '#A9B89A', '#9FB4C8', '#C3A6C9'];
 const WIDTHS = [.6, 1, 1.5, 2.2];
+const WRANGE = { pen: [.2, 5], pencil: [.2, 5], marker: [.3, 3], eraser: [.3, 4] };   // пределы ползунка толщины
 const TSIZES = [[22, 12], [30, 15], [42, 19]];
 const TFONTS = [['mont', 'Mont'], ['corm', 'Cormorant'], ['hand', 'Hand']];
 const FONTMAP = { mont: 'Mont, sans-serif', corm: 'Cormorant, serif', hand: 'Hand, cursive' };
@@ -257,16 +263,26 @@ function openPop() {
   let h = `<div class="ph">${TOOL_NAMES[k]}</div>`;
   if (k !== 'eraser') h += row('Цвет', cols.map(c => `<button class="pc${p.c === c ? ' on' : ''}" data-c="${c}" style="background:${c}"></button>`).join('') + `<span class="pc cust${cols.includes(p.c) ? '' : ' on'}"><input type="color" value="${p.c}" id="popCol"></span>`);
   if (k === 'text') {
-    h += row('Размер', TSIZES.map(([ts, px]) => `<button class="pw${p.ts === ts ? ' on' : ''}" data-ts="${ts}"><b style="font-size:${px}px;font-family:${FONTMAP[p.f]}">Аа</b></button>`).join(''));
+    h += row('Размер', TSIZES.map(([ts, px]) => `<button class="pw${p.ts === ts ? ' on' : ''}" data-ts="${ts}"><b style="font-size:${px}px;font-family:${FONTMAP[p.f]}">Аа</b></button>`).join('')
+      + `<div class="wsl"><input type="range" id="popS" min="14" max="90" step="1" value="${p.ts}" aria-label="Размер текста"><b id="popSv">${p.ts}</b></div>`);
     h += row('Шрифт', TFONTS.map(([f, fam]) => `<button class="pw wide${p.f === f ? ' on' : ''}" data-f="${f}"><b style="font-family:${fam};font-size:${f === 'hand' ? 19 : 15}px">${{ mont: 'Обычный', corm: 'Книжный', hand: 'От руки' }[f]}</b></button>`).join(''));
   } else {
-    h += row(k === 'eraser' ? 'Размер' : 'Толщина', (k === 'eraser' ? [.6, 1, 1.8] : WIDTHS).map(w => `<button class="pw${p.w === w ? ' on' : ''}" data-w="${w}"><i style="height:${Math.round((k === 'marker' ? 5 : k === 'eraser' ? 6 : 2.4) * w)}px;${k === 'marker' ? `background:${p.c};opacity:.6;` : k !== 'eraser' ? `background:${p.c};` : ''}"></i></button>`).join(''));
+    const [mn, mx] = WRANGE[k];
+    h += row(k === 'eraser' ? 'Размер' : 'Толщина', (k === 'eraser' ? [.6, 1, 1.8] : WIDTHS).map(w => `<button class="pw${p.w === w ? ' on' : ''}" data-w="${w}"><i style="height:${Math.round((k === 'marker' ? 5 : k === 'eraser' ? 6 : 2.4) * w)}px;${k === 'marker' ? `background:${p.c};opacity:.6;` : k !== 'eraser' ? `background:${p.c};` : ''}"></i></button>`).join('')
+      + `<div class="wsl"><span class="wmin">тоньше</span><input type="range" id="popW" min="${mn}" max="${mx}" step=".05" value="${p.w}" aria-label="Толщина"><span class="wmax">толще</span></div>
+         <svg class="wprev" viewBox="0 0 220 40" width="220" height="40"><path id="popWp" d="M10 26C50 6 90 34 130 18s60-8 80 2" fill="none" stroke="${k === 'eraser' ? 'var(--faint)' : p.c}" stroke-linecap="round" ${k === 'marker' ? 'opacity=".55"' : ''}/></svg>`);
     if (k === 'eraser') h += `<button class="pclear" data-clear="1">Очистить страницу</button>`;
   }
   pop.innerHTML = h; pop.hidden = false; popOpen = true;
   const bar = $('#bar').getBoundingClientRect(), br = btn.getBoundingClientRect();
   pop.style.left = Math.max(0, Math.min(bar.width - pop.offsetWidth, br.left - bar.left + br.width / 2 - pop.offsetWidth / 2)) + 'px';
   const ci = $('#popCol'); if (ci) ci.oninput = e => { setPref('c', e.target.value); styleFocused(); renderBar(); };
+  // толщина: плавно, без перерисовки панели (иначе ползунок «отпустится»)
+  const lineW = w => Math.max(.6, ({ pen: 2.5 * w, pencil: 1.9 * w, marker: 14 * w, eraser: 2 * (12 + 8 * w) })[k] * scale);
+  const pw = $('#popW'), pth = $('#popWp');
+  const showW = w => { if (pth) pth.setAttribute('stroke-width', Math.min(30, lineW(w))); $$('#pop [data-w]').forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.w - w) < .001)); };
+  if (pw) { showW(p.w); pw.oninput = e => { const w = +(+e.target.value).toFixed(2); setPref('w', w); showW(w); }; }
+  const ps = $('#popS'); if (ps) ps.oninput = e => { const v = +e.target.value; setPref('ts', v); $('#popSv').textContent = v; $$('#pop [data-ts]').forEach(b => b.classList.toggle('on', +b.dataset.ts === v)); styleFocused(); };
 }
 function closePop() { popOpen = false; const p = $('#pop'); if (p) p.hidden = true; }
 $('#bar').addEventListener('click', e => {
@@ -321,19 +337,20 @@ function fxLoop() { const c = ctxOf('cvFx'); clear(c); const now = performance.n
 
 let penSeen = false, cur = null, erasedBefore = null, swipe = null;
 const paper = $('#paper');
-function pt(e) { const r = paper.getBoundingClientRect(); const pr = e.pointerType === 'pen' ? (e.pressure || .5) : .55; return [+((e.clientX - r.left) / scale).toFixed(1), +((e.clientY - r.top) / scale).toFixed(1), +pr.toFixed(2)]; }
+function pt(e) { const r = paper.getBoundingClientRect(); const pr = e.pointerType === 'pen' ? (e.pressure || .5) : .55; return [+((e.clientX - r.left) / es()).toFixed(1), +((e.clientY - r.top) / es()).toFixed(1), +pr.toFixed(2)]; }
 function canDraw(e) { if (e.pointerType === 'pen') { penSeen = true; return true; } if (e.pointerType === 'touch') return !penSeen; return true; }
 let typeTap = null;
 paper.addEventListener('pointerdown', e => {
+  if (G || TP.size > 1) return;
   if (PEN.tool === 'hand') return;
   if (PEN.tool === 'text') { if (!e.target.closest('.tbw')) { e.preventDefault(); typeTap = pt(e); } return; }
   if (!canDraw(e)) { swipe = { x: e.clientX, y: e.clientY, t: performance.now() }; return; }
-  e.preventDefault(); paper.setPointerCapture(e.pointerId);
+  e.preventDefault(); try { paper.setPointerCapture(e.pointerId); } catch (_) {}
   if (PEN.tool === 'eraser') { erasedBefore = P().strokes; cur = { eraser: true }; eraseAt(pt(e)); return; }
   cur = { t: PEN.tool, c: PEN.color, w: PEN.w, p: [pt(e)] }; liveDraw();
 });
 paper.addEventListener('pointermove', e => {
-  if (!cur) return; const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  if (!cur || G) return; const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   if (cur.eraser) { evs.forEach(ev => eraseAt(pt(ev))); return; }
   evs.forEach(ev => { const q = pt(ev), l = cur.p[cur.p.length - 1]; if (Math.hypot(q[0] - l[0], q[1] - l[1]) > .8) cur.p.push(q); }); liveDraw();
 });
@@ -348,8 +365,48 @@ const endStroke = () => {
 paper.addEventListener('pointerup', endStroke); paper.addEventListener('pointercancel', endStroke);
 paper.addEventListener('pointerup', e => { if (!typeTap) return; const q = typeTap; typeTap = null; if (FOC) { document.activeElement.blur(); return; } addText(q[0], q[1] - PEN.ts * .75); });
 // пальцем — листать страницы (когда рисуешь карандашом)
-paper.addEventListener('pointerup', e => { if (!swipe) return; const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y, dt = performance.now() - swipe.t; swipe = null;
+paper.addEventListener('pointerup', e => { if (!swipe) return; if (G || VIEW.z > 1.01) { swipe = null; return; } const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y, dt = performance.now() - swipe.t; swipe = null;
   if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 600) { if (dx < 0) { if (PI === PAGES.length - 1) addPage(); else goPage(PI + 1); } else goPage(PI - 1); } }, true);
+/* ── приближение: щипок двумя пальцами, перемещение двумя пальцами (или одним, если пишешь Pencil), Ctrl+колесо на компьютере ── */
+const VIEW = { z: 1, x: 0, y: 0 };
+const es = () => scale * VIEW.z;
+const TP = new Map(); let G = null, resT, lastTap = 0;
+const stage = $('#stage');
+function applyView() { const on = VIEW.z > 1.001 || Math.abs(VIEW.x) > .5 || Math.abs(VIEW.y) > .5;
+  paper.style.transform = on ? `translate(${VIEW.x}px,${VIEW.y}px) scale(${VIEW.z})` : ''; paper.style.transformOrigin = on ? '0 0' : '';
+  const ch = $('#zoomChip'); if (ch) { ch.hidden = VIEW.z < 1.02; ch.textContent = Math.round(VIEW.z * 100) + '%'; } }
+function clampView() { const w = parseFloat(paper.style.width) || 1, h = parseFloat(paper.style.height) || 1, z = VIEW.z;
+  VIEW.x = Math.min(w * .55, Math.max(w - w * z - w * .55, VIEW.x)); VIEW.y = Math.min(h * .55, Math.max(h - h * z - h * .55, VIEW.y)); if (z <= 1.001) { VIEW.z = 1; VIEW.x = 0; VIEW.y = 0; } }
+function resetView(quiet) { const was = VIEW.z !== 1; VIEW.z = 1; VIEW.x = 0; VIEW.y = 0; applyView(); if (was && !quiet) hiRes(); else if (was) sizeCanvases(); }
+function hiRes() { clearTimeout(resT); resT = setTimeout(() => { sizeCanvases(); if (NB) redraw(); }, 160); }
+function zoomAt(cx, cy, z) { const r = paper.getBoundingClientRect(), bx = r.left - VIEW.x, by = r.top - VIEW.y;
+  const lx = (cx - r.left) / VIEW.z, ly = (cy - r.top) / VIEW.z; VIEW.z = Math.min(5, Math.max(1, z)); VIEW.x = cx - bx - lx * VIEW.z; VIEW.y = cy - by - ly * VIEW.z; clampView(); applyView(); }
+function cancelStroke() { if (cur && !cur.eraser) { cur = null; clear(ctxOf('cvLive')); } else if (cur && cur.eraser) endStroke(); swipe = null; typeTap = null; }
+const two = () => { const [a, b] = [...TP.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+stage.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch' || !NB) return;
+  TP.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now() });
+  if (TP.size === 2) { cancelStroke(); const t = two(); G = { mode: 'pinch', d0: t.d, mx: t.x, my: t.y, z0: VIEW.z, vx: VIEW.x, vy: VIEW.y }; const r = paper.getBoundingClientRect(); G.bx = r.left - VIEW.x; G.by = r.top - VIEW.y; G.lx = (t.x - r.left) / VIEW.z; G.ly = (t.y - r.top) / VIEW.z; }
+  else if (TP.size === 1 && VIEW.z > 1.01 && penSeen && !e.target.closest('.it,.tbw')) G = { mode: 'pan', sx: e.clientX, sy: e.clientY, vx: VIEW.x, vy: VIEW.y };
+}, true);
+stage.addEventListener('pointermove', e => {
+  const t0 = TP.get(e.pointerId); if (!t0) return; t0.x = e.clientX; t0.y = e.clientY; if (!G) return;
+  if (G.mode === 'pinch' && TP.size >= 2) { const t = two(); VIEW.z = Math.min(5, Math.max(1, G.z0 * t.d / G.d0)); VIEW.x = t.x - G.bx - G.lx * VIEW.z; VIEW.y = t.y - G.by - G.ly * VIEW.z; clampView(); applyView(); }
+  if (G.mode === 'pan') { VIEW.x = G.vx + e.clientX - G.sx; VIEW.y = G.vy + e.clientY - G.sy; clampView(); applyView(); }
+}, true);
+const tpEnd = e => {
+  const t0 = TP.get(e.pointerId); if (!t0) return; TP.delete(e.pointerId);
+  // двойной тап пальцем по приближенной странице — вернуть 100%
+  if (!G && VIEW.z > 1.01 && performance.now() - t0.t < 250 && Math.hypot(e.clientX - t0.x0, e.clientY - t0.y0) < 10) { if (performance.now() - lastTap < 320) { resetView(); lastTap = 0; } else lastTap = performance.now(); }
+  if (G && (G.mode === 'pinch' ? TP.size < 2 : TP.size === 0)) { G = null; hiRes(); }
+};
+stage.addEventListener('pointerup', tpEnd, true); stage.addEventListener('pointercancel', tpEnd, true);
+stage.addEventListener('wheel', e => { if (!NB) return; e.preventDefault();
+  if (e.ctrlKey || e.metaKey) zoomAt(e.clientX, e.clientY, VIEW.z * Math.exp(-e.deltaY * .01));
+  else if (VIEW.z > 1.01) { VIEW.x -= e.deltaX; VIEW.y -= e.deltaY; clampView(); applyView(); }
+  hiRes(); }, { passive: false });
+$('#zoomChip').onclick = () => resetView();
+
 function liveDraw() { const c = ctxOf('cvLive'); clear(c); drawStroke(c, cur); }
 function eraseAt(q) { const r = 12 + 8 * PEN.w; const keep = P().strokes.filter(s => !s.p.some(a => Math.hypot(a[0] - q[0], a[1] - q[1]) < r + s.w * (s.t === 'marker' ? 7 : 1.5)));
   if (keep.length !== P().strokes.length) { P().strokes = keep; redraw(); }
@@ -378,7 +435,7 @@ function tbEl(t) {
   // перетаскивание за ручку
   const g = w.querySelector('.grip');
   g.addEventListener('pointerdown', ev => { ev.preventDefault(); ev.stopPropagation(); g.setPointerCapture(ev.pointerId); const s0 = [ev.clientX, ev.clientY, t.x, t.y];
-    const mv = m => { t.x = Math.max(0, Math.min(PW - 60, s0[2] + (m.clientX - s0[0]) / scale)); t.y = Math.max(0, Math.min(PH - 30, s0[3] + (m.clientY - s0[1]) / scale)); posTb(w, t); };
+    const mv = m => { t.x = Math.max(0, Math.min(PW - 60, s0[2] + (m.clientX - s0[0]) / es())); t.y = Math.max(0, Math.min(PH - 30, s0[3] + (m.clientY - s0[1]) / es())); posTb(w, t); };
     const up = () => { g.removeEventListener('pointermove', mv); g.removeEventListener('pointerup', up); savePage(); drawThumb(PI); };
     g.addEventListener('pointermove', mv); g.addEventListener('pointerup', up); });
   return w;
@@ -427,7 +484,7 @@ function addItem(it) { const p = P(); p.items = p.items || []; it.id = uid(); p.
 function addSticker(id) { const k = STICK[id], f = 1.25; const w = k.w * f, h = k.h * f, n = (P().items || []).length;
   addItem({ k: 'st', ref: id, w, h, x: Math.max(20, PW / 2 - w / 2 + (n % 5 - 2) * 40), y: Math.min(PH - h - 20, 260 + (n % 7) * 46), r: k.cat === 'Ленты' ? Math.round(Math.random() * 14 - 7) : 0 }); }
 $('#items').addEventListener('pointerdown', e => {
-  if (PEN.tool !== 'hand') return;
+  if (PEN.tool !== 'hand' || TP.size > 1) return;
   const el = e.target.closest('.it'); if (!el) { if (SEL) { SEL = null; renderItems(); } return; }
   e.preventDefault(); e.stopPropagation();
   const it = P().items.find(x => x.id === el.dataset.id), h = e.target.closest('.hd'), mode = h ? h.dataset.h : 'move';
@@ -436,11 +493,12 @@ $('#items').addEventListener('pointerdown', e => {
   if (mode === 'up') { P().items = [...P().items.filter(x => x !== it), it]; renderItems(); itemsChanged(); return; }
   if (SEL !== it.id) { SEL = it.id; renderItems(); }
   const node = $(`.it[data-id="${it.id}"]`), r = paper.getBoundingClientRect();
-  const cx = r.left + (it.x + it.w / 2) * scale, cy = r.top + (it.y + it.h / 2) * scale;
+  const cx = r.left + (it.x + it.w / 2) * es(), cy = r.top + (it.y + it.h / 2) * es();
   const s0 = { x: e.clientX, y: e.clientY, ix: it.x, iy: it.y, iw: it.w, ih: it.h, ir: it.r || 0, d0: Math.hypot(e.clientX - cx, e.clientY - cy) || 1, a0: Math.atan2(e.clientY - cy, e.clientX - cx) };
   const L = $('#items'); L.setPointerCapture(e.pointerId);
   const mv = m => {
-    if (mode === 'move') { it.x = s0.ix + (m.clientX - s0.x) / scale; it.y = s0.iy + (m.clientY - s0.y) / scale; }
+    if (G) return;
+    if (mode === 'move') { it.x = s0.ix + (m.clientX - s0.x) / es(); it.y = s0.iy + (m.clientY - s0.y) / es(); }
     if (mode === 'res') { const k = Math.max(.15, Math.hypot(m.clientX - cx, m.clientY - cy) / s0.d0); it.w = Math.max(30, s0.iw * k); it.h = it.w * s0.ih / s0.iw; it.x = s0.ix + (s0.iw - it.w) / 2; it.y = s0.iy + (s0.ih - it.h) / 2; }
     if (mode === 'rot') { let a = s0.ir + (Math.atan2(m.clientY - cy, m.clientX - cx) - s0.a0) * 180 / Math.PI; const sn = Math.round(a / 90) * 90; if (Math.abs(a - sn) < 4) a = sn; it.r = Math.round(a * 10) / 10; }
     node.style.cssText = itStyle(it);

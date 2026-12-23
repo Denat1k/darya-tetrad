@@ -1,5 +1,5 @@
 // Офлайн: приложение целиком в кэше; сначала сеть (чтобы приходили обновления), без сети — из кэша
-const V='tetrad-v13';
+const V='tetrad-v14';
 const FILES=['./','./index.html','./app.js','./stickers.js','./fonts/Caveat.ttf','./orb-gl.js','./vendor/three.module.min.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png','./icons/apple-touch-icon.png',
   './fonts/CormorantGaramond-500.ttf','./fonts/CormorantGaramond-500i.ttf','./fonts/CormorantGaramond-600.ttf','./fonts/Montserrat-400.ttf','./fonts/Montserrat-500.ttf','./fonts/Montserrat-600.ttf'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(FILES)));self.skipWaiting()});
